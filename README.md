@@ -2,6 +2,8 @@
 
 Enriches IP addresses with threat intelligence and geolocation data from multiple providers. Tails your access log for configurable status codes, caches results in SQLite, and serves a HTTP API for dashboards and automation.
 
+I build this, as I needed some extra stats in my Grafana dashboard for my WAF, maybe you can use it for that or something else.
+
 ## What it does
 
 When a request matches one of the configured status codes (default: 403), this service automatically enriches the source IP across multiple providers:
