@@ -1,0 +1,54 @@
+[server]
+port = 8090
+log_path = "/var/log/nginx/access.log"
+db_path = "/data/enrichment.db"
+status_codes = [403]  # HTTP status codes that trigger enrichment
+auth_key_env = "IP_ENRICHMENT_API_KEY"  # env var holding the bearer token; unset = no auth
+max_concurrent_enrichments = 20
+geo_strategy = "best"                # "best" = most specific wins, "priority" = follow geo_priority order
+geo_priority = ["geoip", "ipinfo"]   # provider preference for "priority" mode
+
+[providers.geoip]
+enabled = true
+auto_update = true
+data_dir = "/data/geoip"
+update_interval = "7d"
+
+[providers.abuseipdb]
+enabled = true
+api_key_env = "ABUSEIPDB_API_KEY"
+daily_limit = 900
+ttl_high = "30d"    # score 75-100
+ttl_medium = "7d"   # score 25-74
+ttl_low = "3d"      # score 0-24
+
+[providers.shodan]
+enabled = true
+ttl = "7d"
+
+[providers.ptr]
+enabled = true
+ttl = "30d"
+
+[providers.ipapi]
+enabled = false
+daily_limit = 950   # ipapi.is free tier: 1000/day
+ttl = "7d"
+
+[providers.ipinfo]
+enabled = false
+api_key_env = "IPINFO_API_KEY"
+ttl = "7d"
+
+# Providers below are not yet implemented.
+
+[providers.virustotal]
+enabled = false
+api_key_env = "VIRUSTOTAL_API_KEY"
+daily_limit = 450
+ttl = "7d"
+
+[providers.alienvault]
+enabled = false
+api_key_env = "OTX_API_KEY"
+ttl = "7d"
