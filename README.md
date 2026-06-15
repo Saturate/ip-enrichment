@@ -98,42 +98,117 @@ curl -H "Authorization: Bearer your-token" http://localhost:8090/api/top
 
 ### `GET /api/lookup?ip=1.2.3.4`
 
-Returns the full enrichment profile for an IP. If the IP is not cached, enriches it on the fly. Returns `400 Bad Request` if the IP is not valid.
+Returns the merged enrichment profile for an IP, grouped into `geo`, `network`, `threat`, and `services`. The service reconciles data from multiple providers (for example, picking the most specific geolocation per the configured `geo_strategy`). If the IP is not cached, it is enriched on the fly. Returns `400 Bad Request` if the IP is not valid.
+
+Fields inside `geo`, `network`, and `threat` are omitted when no provider supplied a value; `services` arrays are always present and may be empty.
 
 ```json
 {
   "ip": "1.2.3.4",
-  "country": "China",
-  "city": "Beijing",
-  "latitude": 39.9042,
-  "longitude": 116.4074,
-  "asn_org": "Tencent Cloud",
-  "isp": "Tencent Cloud Computing",
-  "abuse_score": 85,
-  "abuse_reports": 42,
-  "usage_type": "Data Center/Web Hosting/Transit",
-  "domain": "tencent.com",
-  "is_tor": false,
-  "shodan_ports": "22,80,443,8080",
-  "shodan_vulns": "CVE-2021-44228",
-  "shodan_hostnames": "example.com",
-  "ptr": "server01.example.com",
-  "cached_at": 1717840000
+  "geo": {
+    "country": "China",
+    "country_code": "CN",
+    "city": "Beijing",
+    "region": "Beijing",
+    "latitude": 39.9042,
+    "longitude": 116.4074,
+    "timezone": "Asia/Shanghai"
+  },
+  "network": {
+    "asn_org": "Tencent Cloud",
+    "isp": "Tencent Cloud Computing",
+    "domain": "tencent.com",
+    "ptr": "server01.example.com",
+    "usage_type": "Data Center/Web Hosting/Transit",
+    "anycast": false
+  },
+  "threat": {
+    "abuse_score": 85,
+    "abuse_reports": 42,
+    "is_tor": false,
+    "is_vpn": false,
+    "is_proxy": false,
+    "is_datacenter": true,
+    "is_crawler": false
+  },
+  "services": {
+    "ports": [22, 80, 443, 8080],
+    "vulns": ["CVE-2021-44228"],
+    "hostnames": ["example.com"],
+    "tags": ["cloud"]
+  }
+}
+```
+
+### `GET /api/lookup/raw?ip=1.2.3.4`
+
+Returns the same data without cross-provider reconciliation: each provider's raw response under its own key (`geoip`, `abuseipdb`, `shodan`, `ptr`, `ipapi`, `ipinfo`). Use this when you want to see what each source reported rather than the merged view. Same caching, on-the-fly enrichment, and `400` behavior as `/api/lookup`.
+
+```json
+{
+  "ip": "1.2.3.4",
+  "geoip": {
+    "country": "China",
+    "city": "Beijing",
+    "latitude": 39.9042,
+    "longitude": 116.4074,
+    "asn_org": "Tencent Cloud"
+  },
+  "abuseipdb": {
+    "score": 85,
+    "reports": 42,
+    "country_code": "CN",
+    "usage_type": "Data Center/Web Hosting/Transit",
+    "isp": "Tencent Cloud Computing",
+    "domain": "tencent.com",
+    "is_tor": false
+  },
+  "shodan": {
+    "ports": [22, 80, 443, 8080],
+    "vulns": ["CVE-2021-44228"],
+    "hostnames": ["example.com"],
+    "tags": ["cloud"]
+  },
+  "ptr": {
+    "hostname": "server01.example.com"
+  },
+  "ipapi": {
+    "is_vpn": false,
+    "is_proxy": false,
+    "is_datacenter": true,
+    "is_crawler": false,
+    "is_tor": false
+  },
+  "ipinfo": {
+    "hostname": "server01.example.com",
+    "country": "CN",
+    "city": "Beijing",
+    "region": "Beijing",
+    "latitude": 39.9042,
+    "longitude": 116.4074,
+    "org": "AS45090 Tencent",
+    "timezone": "Asia/Shanghai",
+    "anycast": false
+  }
 }
 ```
 
 ### `GET /api/top?limit=15`
 
-Returns the top IPs by abuse score from the cache.
+Returns the top IPs by abuse score from the cache, each in the same shape as `/api/lookup`. `limit` defaults to 15 and is capped at 1000.
 
 ### `GET /api/stats`
+
+`api_calls_today` is keyed by provider. Per-provider daily limits are exposed through `/metrics`, not here.
 
 ```json
 {
   "total_ips": 847,
   "enriched": 623,
-  "api_calls_today": 47,
-  "daily_limit": 900
+  "api_calls_today": {
+    "abuseipdb": 47,
+    "ipapi": 12
+  }
 }
 ```
 
@@ -143,13 +218,18 @@ Health check endpoint. Returns `200` with `{"ok": true}` when SQLite is accessib
 
 ### `GET /metrics`
 
-Prometheus metrics endpoint.
+Prometheus metrics endpoint. Per-provider series carry a `provider` label.
 
 ```
 ip_enrichment_ips_total 847
 ip_enrichment_ips_enriched 623
-ip_enrichment_api_calls_today 47
-ip_enrichment_api_daily_limit 900
+ip_enrichment_provider_enabled{provider="geoip"} 1
+ip_enrichment_provider_enabled{provider="abuseipdb"} 1
+ip_enrichment_provider_enabled{provider="shodan"} 0
+ip_enrichment_api_daily_limit{provider="abuseipdb"} 900
+ip_enrichment_api_calls_today{provider="abuseipdb"} 47
+ip_enrichment_tasks_in_flight 3
+ip_enrichment_tasks_max 20
 ```
 
 ## Cache strategy
