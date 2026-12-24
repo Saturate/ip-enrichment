@@ -1,6 +1,6 @@
 [package]
 name = "ip-enrichment"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2024"
 description = "IP enrichment service - GeoIP, AbuseIPDB, Shodan InternetDB, reverse DNS"
 license = "MIT"

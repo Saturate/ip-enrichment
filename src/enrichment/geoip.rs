@@ -5,6 +5,7 @@ use std::sync::Arc;
 use crate::AppState;
 
 const MAX_DOWNLOAD_SIZE: usize = 150 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
 
 pub struct GeoIP {
     city: Option<Reader<Vec<u8>>>,
@@ -106,7 +107,7 @@ async fn download_db(client: &reqwest::Client, dir: &str, db_type: &str) -> bool
     );
     let dest = Path::new(dir).join(format!("GeoLite2-{db_type}.mmdb"));
 
-    match client.get(&url).send().await {
+    match client.get(&url).timeout(DOWNLOAD_TIMEOUT).send().await {
         Ok(resp) => {
             if !resp.status().is_success() {
                 tracing::error!(db_type, status = %resp.status(), "GeoIP download failed");
@@ -118,26 +119,35 @@ async fn download_db(client: &reqwest::Client, dir: &str, db_type: &str) -> bool
                 tracing::error!(db_type, size = len, "GeoIP download exceeds size limit");
                 return false;
             }
-            if let Ok(bytes) = resp.bytes().await {
-                if bytes.len() > MAX_DOWNLOAD_SIZE {
-                    tracing::error!(db_type, size = bytes.len(), "GeoIP download exceeds size limit");
+            let bytes = match resp.bytes().await {
+                Ok(bytes) => bytes,
+                Err(e) => {
+                    tracing::error!(db_type, error = %e, "GeoIP download did not complete");
                     return false;
                 }
-                use flate2::read::GzDecoder;
-                use std::io::Read;
-                let decoder = GzDecoder::new(&bytes[..]);
-                let mut decompressed = Vec::new();
-                if decoder.take(MAX_DOWNLOAD_SIZE as u64).read_to_end(&mut decompressed).is_ok() {
-                    std::fs::create_dir_all(dir).ok();
-                    let tmp = dest.with_extension("mmdb.tmp");
-                    if std::fs::write(&tmp, &decompressed).is_ok()
-                        && std::fs::rename(&tmp, &dest).is_ok()
-                    {
-                        tracing::info!(db_type, "GeoIP database updated");
-                        return true;
-                    }
-                }
+            };
+            if bytes.len() > MAX_DOWNLOAD_SIZE {
+                tracing::error!(db_type, size = bytes.len(), "GeoIP download exceeds size limit");
+                return false;
             }
+            use flate2::read::GzDecoder;
+            use std::io::Read;
+            let decoder = GzDecoder::new(&bytes[..]);
+            let mut decompressed = Vec::new();
+            if let Err(e) = decoder.take(MAX_DOWNLOAD_SIZE as u64).read_to_end(&mut decompressed) {
+                tracing::error!(db_type, error = %e, "GeoIP download is not valid gzip");
+                return false;
+            }
+            let tmp = dest.with_extension("mmdb.tmp");
+            let written = std::fs::create_dir_all(dir)
+                .and_then(|()| std::fs::write(&tmp, &decompressed))
+                .and_then(|()| std::fs::rename(&tmp, &dest));
+            if let Err(e) = written {
+                tracing::error!(db_type, error = %e, path = %dest.display(), "could not save GeoIP database");
+                return false;
+            }
+            tracing::info!(db_type, "GeoIP database updated");
+            return true;
         }
         Err(e) => tracing::error!(db_type, error = %e, "failed to download GeoIP database"),
     }
